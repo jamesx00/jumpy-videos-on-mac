@@ -1,17 +1,22 @@
 #!/bin/bash
 # Find and fix MP4/MOV files that play jumpy in Safari/QuickTime.
 # Cause: H.264 with B-frames but PTS == DTS (missing ctts box), so frames show in decode order.
-# Fix: lossless remux with MP4Box, which rebuilds ctts from the stream. Replaces files in place.
+# Fix: lossless remux with MP4Box, which rebuilds ctts from the stream.
 #
-# Usage: ./jumpy.sh scan DIR...   list broken files
-#        ./jumpy.sh fix  DIR...   fix broken files in place (verified before replace)
+# Usage: ./jumpy.sh scan DIR...                list broken files
+#        ./jumpy.sh fix [--in-place] DIR...    write NAME.fixed.EXT next to each broken file,
+#                                              or with --in-place replace the original
+# Every output is verified (frame counts, duration, PTS) before it is written.
 # Needs: brew install ffmpeg gpac
 set -u
 
 die() { echo "$*" >&2; exit 1; }
-[ $# -ge 2 ] || die "usage: $0 scan|fix DIR..."
-mode=$1; shift
-case $mode in scan|fix) ;; *) die "usage: $0 scan|fix DIR..." ;; esac
+usage="usage: $0 scan DIR... | $0 fix [--in-place] DIR..."
+mode=${1:-}; shift
+case $mode in scan|fix) ;; *) die "$usage" ;; esac
+inplace=0
+[ "$mode" = fix ] && [ "${1:-}" = --in-place ] && { inplace=1; shift; }
+[ $# -ge 1 ] || die "$usage"
 command -v ffprobe >/dev/null || die "ffprobe missing: brew install ffmpeg"
 [ "$mode" = scan ] || command -v MP4Box >/dev/null || die "MP4Box missing: brew install gpac"
 
@@ -35,8 +40,10 @@ frames() { probe -select_streams "$1" -show_entries stream=nb_frames -- "$2" | h
 duration() { probe -show_entries format=duration -- "$1"; }
 
 fix() {
-  local f=$1 dir fps na  # h264, tmp global: EXIT trap reads them
+  local f=$1 dir fps na out  # h264, tmp global: EXIT trap reads them
   dir=$(dirname "$f")
+  out=$f; [ $inplace = 1 ] || out="${f%.*}.fixed.${f##*.}"
+  [ $inplace = 1 ] || [ ! -e "$out" ] || { echo "SKIP $(basename "$out") exists"; return; }
   h264="$dir/.jumpy.h264"; tmp="$dir/.jumpy.mp4"
   trap 'rm -f "$h264" "$tmp"' EXIT  # runs in a subshell
   [ "$(count v "$f")" = 1 ] || { echo "SKIP not one video stream"; return; }
@@ -48,12 +55,16 @@ fix() {
   local args=(-add "$h264:fps=$fps")
   [ "$na" = 1 ] && args+=(-add "$f#audio")
   MP4Box -quiet "${args[@]}" -new "$tmp" >/dev/null 2>&1 || { echo "FAIL MP4Box"; return; }
-  [ "$(frames v:0 "$f")" = "$(frames v:0 "$tmp")" ] || { echo "FAIL video frame count differs"; return; }
-  [ "$(frames a:0 "$f")" = "$(frames a:0 "$tmp")" ] || { echo "FAIL audio frame count differs"; return; }
-  awk -v a="$(duration "$f")" -v b="$(duration "$tmp")" 'BEGIN{d=a-b; exit !(d<0.2 && d>-0.2)}' \
-    || { echo "FAIL duration differs (timestamp gaps?)"; return; }
+  local a b s
+  for s in v:0 a:0; do
+    a=$(frames $s "$f"); b=$(frames $s "$tmp")
+    [ "$a" = "$b" ] || { echo "FAIL $s frames $a -> $b"; return; }
+  done
+  a=$(duration "$f"); b=$(duration "$tmp")
+  awk -v a="$a" -v b="$b" 'BEGIN{d=a-b; exit !(d<0.2 && d>-0.2)}' \
+    || { echo "FAIL duration ${a}s -> ${b}s (timestamp gaps?)"; return; }
   has_offset "$tmp" || { echo "FAIL still broken"; return; }
-  mv -f "$tmp" "$f" && echo "FIXED"
+  mv -f "$tmp" "$out" && echo "FIXED -> $(basename "$out")"
 }
 
 find "$@" -type f \( -iname '*.mp4' -o -iname '*.m4v' -o -iname '*.mov' \) ! -name '.*' -print0 |
