@@ -6,7 +6,8 @@
 # Usage: ./jumpy.sh scan DIR...                list broken files
 #        ./jumpy.sh fix [--in-place] DIR...    write NAME.fixed.EXT next to each broken file,
 #                                              or with --in-place replace the original
-# Every output is verified (frame counts, duration, PTS) before it is written.
+# Every output is verified (frame counts, video duration, PTS) before it is written.
+# On FAIL (timestamp gaps, damaged frames) use jumpy-reencode.sh.
 # Needs: brew install ffmpeg gpac
 set -u
 
@@ -37,7 +38,7 @@ has_offset() {
 
 count() { probe -select_streams "$1" -show_entries stream=index -- "$2" | wc -l | tr -d ' '; }
 frames() { probe -select_streams "$1" -show_entries stream=nb_frames -- "$2" | head -1; }
-duration() { probe -show_entries format=duration -- "$1"; }
+duration() { probe -select_streams v:0 -show_entries stream=duration -- "$1" | head -1; }  # video only: a gap hides behind longer audio
 
 fix() {
   local f=$1 dir fps na out  # h264, tmp global: EXIT trap reads them
@@ -58,11 +59,11 @@ fix() {
   local a b s
   for s in v:0 a:0; do
     a=$(frames $s "$f"); b=$(frames $s "$tmp")
-    [ "$a" = "$b" ] || { echo "FAIL $s frames $a -> $b"; return; }
+    [ "$a" = "$b" ] || { echo "FAIL $s frames $a -> $b; try jumpy-reencode.sh"; return; }
   done
   a=$(duration "$f"); b=$(duration "$tmp")
   awk -v a="$a" -v b="$b" 'BEGIN{d=a-b; exit !(d<0.2 && d>-0.2)}' \
-    || { echo "FAIL duration ${a}s -> ${b}s (timestamp gaps?)"; return; }
+    || { echo "FAIL video duration ${a}s -> ${b}s (timestamp gaps?); try jumpy-reencode.sh"; return; }
   has_offset "$tmp" || { echo "FAIL still broken"; return; }
   mv -f "$tmp" "$out" && echo "FIXED -> $(basename "$out")"
 }
