@@ -31,8 +31,8 @@ brew install ffmpeg gpac
 A `FAIL` usually means gaps in the timestamps or damaged frames. MP4Box writes a constant frame rate, so after a gap the audio would go out of sync. Re-encode those files:
 
 ```sh
-./jumpy-reencode.sh "~/Movies/clip.mp4"              # write clip.fixed.mp4
-./jumpy-reencode.sh --in-place "~/Movies/clip.mp4"   # replace the original
+./jumpy-reencode.sh ~/Movies/clip.mp4              # write clip.fixed.mp4
+./jumpy-reencode.sh --in-place ~/Movies/clip.mp4   # replace the original
 ```
 
 `jumpy-reencode.sh` writes a file only when the audio frame count is the same and PTS is correct. It does not compare video frame counts or duration: frames cut by an edit list or damaged frames can make them differ, and that is expected.
